@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SUNY ATTAIN Form Warnings
 // @namespace    http://tampermonkey.net/
-// @version      2026-11-09
+// @version      2026-12-04
 // @description  Shows warnings next to form values based on a list of rules
 // @match        https://learn.sunyattain.org/local/user/index.php*
 // @grant        none
@@ -13,11 +13,26 @@
 // 2026-11-06 SL and TC added high_income check
 // 2026-11-09 SL Added TANF rule
 //            SL updated runChecks to allow display in more than one place
+// 2026-12-04 SL updated TANF check to also check income level
+//            SL reorganized sections a little bit
 //
 // -------------------------------------
 
 (function () {
     'use strict';
+
+    // ---------- Business Rules ---------
+
+    // update these yearly to match the OTDA guidance for 200% of Federal Poverty Guidelines
+    const TANF_INCOME_ONE = 31920;
+    const TANF_INCOME_ADDL = 11360;
+
+    // education levels that mean participant is not considered a minor at 19
+    const QUALIFYING_EDUCATION_LEVELS = [
+        'Foreign High School Diploma',
+        'High School Equivalency',
+        'High School Diploma'
+    ];
 
     // ---------- Styles ----------
     const LEVELS = {
@@ -26,24 +41,24 @@
     };
 
     // ---------- Helpers ----------
-  const getForm = () => document.querySelector('#mform1');
+    const getForm = () => document.querySelector('#mform1');
 
-  // Value of a form field by name (first matching element)
-  function val(name) {
-    const el = getForm().querySelector(`[name="${CSS.escape(name)}"]`);
-    return el ? (el.value || '').trim() : '';
-  }
+    // Value of a form field by name (first matching element)
+    function val(name) {
+        const el = getForm().querySelector(`[name="${CSS.escape(name)}"]`);
+        return el ? (el.value || '').trim() : '';
+    }
 
-  // True if the field "has value 1". For checkboxes/radios only checked ones count.
-  function isOne(name) {
-    const els = getForm().querySelectorAll(`[name="${CSS.escape(name)}"]`);
-    return [...els].some((el) => {
-      if (el.type === 'checkbox' || el.type === 'radio') {
-        return el.checked && el.value === '1';
-      }
-      return String(el.value).trim() === '1';
-    });
-  }
+    // True if the field "has value 1". For checkboxes/radios only checked ones count.
+    function isOne(name) {
+        const els = getForm().querySelectorAll(`[name="${CSS.escape(name)}"]`);
+        return [...els].some((el) => {
+            if (el.type === 'checkbox' || el.type === 'radio') {
+                return el.checked && el.value === '1';
+            }
+            return String(el.value).trim() === '1';
+        });
+    }
 
     // Parse MM/DD/YYYY -> Date (or null if invalid)
     function parseDate(str) {
@@ -64,6 +79,17 @@
         return age;
     }
 
+    function getFamilySize() {
+            let count = 0;
+            for (let i = 1; i <= 6; i++) {
+                const field = getForm().querySelector(`[name="fhname${i}"]`);
+                if (field && field.value.trim() !== "") {
+                    count++;
+                }
+            }
+            return count;
+        }
+
     // Build a context object once so every rule can use the same values
     function buildContext(form) {
         const q = (sel) => form.querySelector(sel);
@@ -73,13 +99,14 @@
         const dob = dobField ? parseDate(dobField.value) : null;
         const incomeField = q('#yincome, [name="yincome"]');
         const income = incomeField ? Number(incomeField.value.replace(/[^0-9.-]/g, '')) : null;
-        // TANF check inputs
-        const kidAges = [1, 2, 3, 4, 5, 6]
+
+        const kidAges = [1, 2, 3, 4, 5, 6] // this loops through the six family members
             .map((i) => parseInt(val(`fhage${i}`), 10))
             .filter((a) => !Number.isNaN(a)); // blank / non-numeric ages are ignored
 
-        const categoryField = q('#id_category, [name="category"]'); // <-- verify this selector
-        // Add more values here as needed
+        const familySize = getFamilySize();
+
+        const categoryField = q('#id_category, [name="category"]');
 
         return {
             form,
@@ -99,7 +126,8 @@
                 : (categoryField ? categoryField.value.trim() : ''),
             categoryField,
             hasChildUnder18: kidAges.some((a) => a < 18),
-            onAssistance: ['asafnet', 'atanf', 'afs', 'amaid', 'assi', 'ahp'].some(isOne)
+            onAssistance: ['asafnet', 'atanf', 'afs', 'amaid', 'assi', 'ahp'].some(isOne),
+            familySize
             // Add more shared values here as needed
         };
     }
@@ -108,12 +136,6 @@
     // Each rule: { id, anchor(ctx) -> element to place the warning after,
     //              check(ctx) -> { level: 'error'|'warn', message } or null }
     // A rule may also return an array of such results.
-    const QUALIFYING_EDUCATION_LEVELS = [
-        'Foreign High School Diploma',
-        'High School Equivalency',
-        'High School Diploma'
-    ];
-
     const RULES = [
         {
             id: 'missing-ssn',
@@ -187,6 +209,11 @@
             check: (ctx) => {
                 if (ctx.hasChildUnder18 && ctx.onAssistance && !ctx.categoryText.includes('TANF')) {
                     return { level: 'error', message: 'Participant is likely TANF-eligible. Double-check category!' };
+                } else if (ctx.hasChildUnder18 && !ctx.categoryText.includes('TANF')) {
+                    const maxIncome = TANF_INCOME_ONE + (ctx.familySize-1)*TANF_INCOME_ADDL;
+                    if (ctx.income <= maxIncome) {
+                        return { level: 'error', message: 'Participant is likely TANF-eligible. Double-check category!' };
+                    }
                 }
                 return null;
             }
