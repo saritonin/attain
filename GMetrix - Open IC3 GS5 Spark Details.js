@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GMetrix - Open IC3 GS5 Spark Details
 // @namespace    http://tampermonkey.net/
-// @version      1.5
+// @version      1.6
 // @description  Adds a button next to the student name; opens IC3 GS5 Spark Details and shows Post Assessment completion status
 // @match        https://manage.gmetrix.net/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=gmetrix.net
@@ -95,11 +95,34 @@
     if (!row) throw new Error(COURSE_NAME + ' row not found');
     const btn = row.querySelector('button[title="Details"]');
     if (!btn) throw new Error('Details button not found in row');
+    await sleep(500); // Pauses for 0.5 seconds
     btn.click();
   }
 
-  // Step 4: in the Details modal, show COMPLETE or INCOMPLETE based on "Post Assessment" scores
+  // Step 4a: make sure the "Required only" checkbox in the Details modal is checked
+  // otherwise it flows onto a second page
+  async function ensureCheckboxChecked() {
+    const checkbox = await waitFor(() => document.getElementById('gmx-check-14'), 20000);
+    if (!checkbox) throw new Error('Checkbox gmx-check-14 not found in the Details modal');
+
+    if (!checkbox.checked) {
+      checkbox.click();
+      let ok = await waitFor(() => checkbox.checked, 2000);
+      if (!ok) {
+        // Fallback: click the clickable wrapper (the input may sit inside a pointer-events:none div)
+        const wrapper = checkbox.closest('a, label, [role="button"]');
+        if (wrapper) wrapper.click();
+        ok = await waitFor(() => checkbox.checked, 3000);
+      }
+      if (!ok) throw new Error('Could not check gmx-check-14');
+    }
+    await sleep(1000); // let the resource table update after checking
+  }
+
+  // Step 4b: show X of Y Complete (green) or INCOMPLETE - X of Y DONE (red) based on "Post Assessment" scores
   async function showCompletionIndicator() {
+    await ensureCheckboxChecked();
+
     const table = await waitFor(() => {
       const scope = document.querySelector('.modal') || document;
       return [...scope.querySelectorAll('table')].find((t) => {
@@ -136,7 +159,9 @@
 
     const badge = document.createElement('span');
     badge.id = INDICATOR_ID;
-    badge.textContent = allPass ? 'COMPLETE' : 'INCOMPLETE - ' + done + ' of ' + total + ' DONE';
+    badge.textContent = allPass
+      ? done + ' of ' + total + ' Complete'
+      : 'INCOMPLETE - ' + done + ' of ' + total + ' DONE';
     badge.style.cssText = [
       'align-self:flex-end', 'margin-left:12px', 'margin-bottom:5px',
       'padding:6px 14px', 'border-radius:6px', 'font-weight:700',
