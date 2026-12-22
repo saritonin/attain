@@ -13,6 +13,17 @@
     If you can't run powershell scripts because running scripts is disabled, run this command first:
     Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
 
+    If you're getting an error because this is not remotely signed properly, you can unblock it with right click > properties > unblock 
+    or by running Unblock-File .\Get-LabInventory.ps1 in powershell.
+
+    If you are running into cross-domain issues, you'll need to give the script credentials for a user on the target domain.
+    You'll know this is an issue because you'll see and error about Kerberos.
+    If you run the command whoami, you'll probably get a result back like <COMPUTER_NAME>\<USERNAME> instead of attain\<USERNAME>
+    
+    To fix this, use the -Credential flag:
+    .\Get-LabInventory.ps1 -Credential (Get-Credential attain\<USER>)
+    It will ask for your attain\<USER>'s password, then run the rest of the script.
+
 .SYNOPSIS
     Inventories lab computers found in AD and reports outliers.
 .DESCRIPTION
@@ -23,6 +34,8 @@
 .EXAMPLE
     .\Get-LabInventory.ps1 -ReferenceComputer CDTST01
 .EXAMPLE
+    .\Get-LabInventory.ps1 -Server lab.example.edu
+.EXAMPLE
     .\Get-LabInventory.ps1
 .EXAMPLE
     .\Get-LabInventory.ps1 -NamePattern 'LIB*' -OutputPath C:\Reports -Credential (Get-Credential)
@@ -32,6 +45,7 @@ param(
     [string]$NamePattern = 'CDTST*',
     [string]$SearchBase,
     [string]$ReferenceComputer,
+    [string]$Server = 'ATTAIN.sunyattain.org',    # AD domain or DC to query
     [string]$OutputPath = (Join-Path $PWD ("LabInventory_{0:yyyyMMdd_HHmmss}" -f (Get-Date))),
     [pscredential]$Credential,
     [ValidateRange(1, 128)][int]$ThrottleLimit = 32,
@@ -44,6 +58,7 @@ $adParams = @{
     Properties = 'DNSHostName', 'Enabled'
 }
 if ($SearchBase) { $adParams.SearchBase = $SearchBase }
+if ($Server) { $adParams.Server = $Server }
 if ($Credential) { $adParams.Credential = $Credential }
 
 $adComputers = @(Get-ADComputer @adParams -ErrorAction Stop | Where-Object Enabled | Sort-Object Name)
@@ -55,6 +70,7 @@ $refTarget = $null
 if ($ReferenceComputer) {
     $lookup = @{ Identity = ($ReferenceComputer -split '\.')[0]; Properties = 'DNSHostName' }
     if ($Credential) { $lookup.Credential = $Credential }
+    if ($Server) { $lookup.Server = $Server }
     $ref = Get-ADComputer @lookup -ErrorAction Stop
     $refTarget = if ($ref.DNSHostName) { $ref.DNSHostName } else { $ref.Name }
     if ($refTarget -notin $targets) { $targets += $refTarget }
