@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GMetrix - Open IC3 GS5 Spark Details
 // @namespace    http://tampermonkey.net/
-// @version      1.6
+// @version      1.7
 // @description  Adds a button next to the student name; opens IC3 GS5 Spark Details and shows Post Assessment completion status
 // @match        https://manage.gmetrix.net/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=gmetrix.net
@@ -101,9 +101,31 @@
 
   // Step 4a: make sure the "Required only" checkbox in the Details modal is checked
   // otherwise it flows onto a second page
+  function findCheckboxByLabel(labelText) {
+    const normalize = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const target = normalize(labelText);
+
+    return [...document.querySelectorAll('input[type="checkbox"]')].find(cb => {
+      const labelledBy = (cb.getAttribute('aria-labelledby') || '')
+        .split(/\s+/)
+        .map(id => document.getElementById(id)?.textContent || '')
+        .join(' ');
+
+      const candidates = [
+        ...[...(cb.labels || [])].map(l => l.textContent), // <label for="..."> or wrapping <label>
+        cb.getAttribute('aria-label'),
+        labelledBy,
+        cb.closest('a, label, [role="button"]')?.textContent, // clickable wrapper
+      ];
+
+      return candidates.some(text => normalize(text) === target);
+    }) || null;
+  }
+
   async function ensureCheckboxChecked() {
-    const checkbox = await waitFor(() => document.getElementById('gmx-check-14'), 20000);
-    if (!checkbox) throw new Error('Checkbox gmx-check-14 not found in the Details modal');
+    const labelText = 'Required only';
+    const checkbox = await waitFor(() => findCheckboxByLabel(labelText), 20000);
+    if (!checkbox) throw new Error(`Checkbox "${labelText}" not found in the Details modal`);
 
     if (!checkbox.checked) {
       checkbox.click();
@@ -114,7 +136,7 @@
         if (wrapper) wrapper.click();
         ok = await waitFor(() => checkbox.checked, 3000);
       }
-      if (!ok) throw new Error('Could not check gmx-check-14');
+      if (!ok) throw new Error(`Could not check "${labelText}"`);
     }
     await sleep(1000); // let the resource table update after checking
   }
